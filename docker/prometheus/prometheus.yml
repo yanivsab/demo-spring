@@ -1,0 +1,19 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: collector
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [collector]
+        type: A
+        port: 9091
+        refresh_interval: 15s
+  - job_name: handler
+    metrics_path: /actuator/prometheus
+    dns_sd_configs:
+      - names: [handler]
+        type: A
+        port: 9091
+        refresh_interval: 15s

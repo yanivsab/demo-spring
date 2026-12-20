@@ -1,0 +1,205 @@
+{
+  "uid": "message-services",
+  "title": "Message Services",
+  "description": "Application metrics across collector and handler replicas. Accepted HTTP writes are not database completions. Counters include replayed attempts.",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "tags": ["messages", "spring-boot"],
+  "timezone": "browser",
+  "refresh": "15s",
+  "time": {"from": "now-30m", "to": "now"},
+  "links": [{"title": "Zipkin traces", "type": "link", "url": "http://localhost:9411", "targetBlank": true}],
+  "templating": {
+    "list": [
+      {
+        "name": "application", "label": "Application", "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "query": "label_values(up{job=~\"collector|handler\"}, job)",
+        "refresh": 1, "multi": true, "includeAll": true, "allValue": "collector|handler",
+        "current": {"text": "All", "value": "$__all"}
+      },
+      {
+        "name": "instance", "label": "Instance", "type": "query",
+        "datasource": {"type": "prometheus", "uid": "prometheus"},
+        "query": "label_values(up{job=~\"$application\"}, instance)",
+        "refresh": 1, "multi": true, "includeAll": true, "allValue": ".*",
+        "current": {"text": "All", "value": "$__all"}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1, "title": "Scrape target status", "type": "stat",
+      "description": "1 means the management endpoint is reachable, not that Kafka/database dependencies are healthy. Missing targets are not healthy targets.",
+      "gridPos": {"x": 0, "y": 0, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "up{job=~\"$application\",instance=~\"$instance\"}", "legendFormat": "{{job}} {{instance}}", "instant": true}],
+      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}, "colorMode": "background"},
+      "fieldConfig": {"defaults": {"min": 0, "max": 1, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}}, "overrides": []}
+    },
+    {
+      "id": 2, "title": "HTTP accepted writes / sec", "type": "stat",
+      "description": "202 means Kafka accepted the command, not that the database operation completed.",
+      "gridPos": {"x": 6, "y": 0, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(rate(http_server_requests_seconds_count{job=~\"$application\",instance=~\"$instance\",uri=~\"/messages.*\",status=\"202\"}[$__rate_interval]))", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []}
+    },
+    {
+      "id": 3, "title": "Handler completed attempts / sec", "type": "stat",
+      "gridPos": {"x": 12, "y": 0, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(rate(app_message_operations_total{job=~\"$application\",instance=~\"$instance\"}[$__rate_interval]))", "instant": true}],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+    },
+    {
+      "id": 4, "title": "Pending reads", "type": "stat",
+      "description": "Sum of outstanding read requests on selected live collectors.",
+      "gridPos": {"x": 18, "y": 0, "w": 6, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(app_read_pending{job=~\"$application\",instance=~\"$instance\"})", "instant": true}]
+    },
+    {
+      "id": 5, "title": "HTTP requests by action", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 5, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (method,uri) (rate(http_server_requests_seconds_count{job=~\"$application\",instance=~\"$instance\",uri=~\"/messages.*\"}[$__rate_interval]))", "legendFormat": "{{method}} {{uri}}"}],
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []}
+    },
+    {
+      "id": 6, "title": "HTTP p95 latency by action", "type": "timeseries",
+      "description": "Read latency includes the wait for a Kafka reply. Quantiles aggregate histogram buckets across selected replicas.",
+      "gridPos": {"x": 12, "y": 5, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le,method,uri) (rate(http_server_requests_seconds_bucket{job=~\"$application\",instance=~\"$instance\",uri=~\"/messages.*\"}[$__rate_interval])))", "legendFormat": "{{method}} {{uri}}"}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}
+    },
+    {
+      "id": 7, "title": "HTTP status distribution", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 13, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (status) (rate(http_server_requests_seconds_count{job=~\"$application\",instance=~\"$instance\",uri=~\"/messages.*\"}[$__rate_interval]))", "legendFormat": "{{status}}"}],
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []}
+    },
+    {
+      "id": 8, "title": "HTTP 5xx fraction", "type": "timeseries",
+      "description": "No data means no 5xx series has been observed, or request metrics are unavailable; consult target status and traffic panels.",
+      "gridPos": {"x": 8, "y": 13, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(rate(http_server_requests_seconds_count{job=~\"$application\",instance=~\"$instance\",uri=~\"/messages.*\",status=~\"5..\"}[$__rate_interval])) / sum(rate(http_server_requests_seconds_count{job=~\"$application\",instance=~\"$instance\",uri=~\"/messages.*\"}[$__rate_interval]))"}],
+      "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []}
+    },
+    {
+      "id": 9, "title": "Read timeouts / sec", "type": "timeseries",
+      "description": "HTTP 504 responses from /messages/read. An absent series is not proof of availability.",
+      "gridPos": {"x": 16, "y": 13, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum(rate(http_server_requests_seconds_count{job=~\"$application\",instance=~\"$instance\",uri=\"/messages/read\",status=\"504\"}[$__rate_interval]))"}],
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []}
+    },
+    {
+      "id": 10, "title": "Kafka listener attempts / sec", "type": "timeseries",
+      "description": "Collector reply consumers and handler command consumers are separate. Broadcast replies are consumed by every collector.",
+      "gridPos": {"x": 0, "y": 21, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (application,messaging_source_name) (rate(spring_kafka_listener_seconds_count{job=~\"$application\",instance=~\"$instance\"}[$__rate_interval]))", "legendFormat": "{{application}} {{messaging_source_name}}"}],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+    },
+    {
+      "id": 11, "title": "Kafka producer attempts / sec", "type": "timeseries",
+      "gridPos": {"x": 12, "y": 21, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (application,messaging_destination_name) (rate(spring_kafka_template_seconds_count{job=~\"$application\",instance=~\"$instance\"}[$__rate_interval]))", "legendFormat": "{{application}} {{messaging_destination_name}}"}],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+    },
+    {
+      "id": 12, "title": "Kafka listener p95 duration", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 29, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le,application,messaging_source_name) (rate(spring_kafka_listener_seconds_bucket{job=~\"$application\",instance=~\"$instance\"}[$__rate_interval])))", "legendFormat": "{{application}} {{messaging_source_name}}"}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}
+    },
+    {
+      "id": 13, "title": "Kafka producer p95 duration", "type": "timeseries",
+      "gridPos": {"x": 12, "y": 29, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "histogram_quantile(0.95, sum by (le,application,messaging_destination_name) (rate(spring_kafka_template_seconds_bucket{job=~\"$application\",instance=~\"$instance\"}[$__rate_interval])))", "legendFormat": "{{application}} {{messaging_destination_name}}"}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}
+    },
+    {
+      "id": 14, "title": "Kafka listener errors / sec", "type": "timeseries",
+      "description": "Framework error labels describe failed attempts. No series may mean no errors have occurred, not proof of health.",
+      "gridPos": {"x": 0, "y": 37, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (application,error,messaging_source_name) (rate(spring_kafka_listener_seconds_count{job=~\"$application\",instance=~\"$instance\",error!=\"none\"}[$__rate_interval]))", "legendFormat": "{{application}} {{messaging_source_name}} {{error}}"}],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+    },
+    {
+      "id": 15, "title": "Kafka producer errors / sec", "type": "timeseries",
+      "gridPos": {"x": 12, "y": 37, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (application,error,messaging_destination_name) (rate(spring_kafka_template_seconds_count{job=~\"$application\",instance=~\"$instance\",error!=\"none\"}[$__rate_interval]))", "legendFormat": "{{application}} {{messaging_destination_name}} {{error}}"}],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+    },
+    {
+      "id": 16, "title": "Handler outcomes / sec", "type": "timeseries",
+      "description": "Completed attempts, including no-ops/replays. Same-value updates count as updated. Delete completed does not imply a row existed.",
+      "gridPos": {"x": 0, "y": 45, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (action,outcome) (rate(app_message_operations_total{job=~\"$application\",instance=~\"$instance\"}[$__rate_interval]))", "legendFormat": "{{action}} {{outcome}}"}],
+      "fieldConfig": {"defaults": {"unit": "ops"}, "overrides": []}
+    },
+    {
+      "id": 17, "title": "Completed outcomes in selected range", "type": "bargauge",
+      "description": "Estimated counter increase, not a durable or exactly-once ledger. Initial events before the first scrape cannot be reconstructed.",
+      "gridPos": {"x": 12, "y": 45, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (action,outcome) (increase(app_message_operations_total{job=~\"$application\",instance=~\"$instance\"}[$__range]))", "legendFormat": "{{action}} {{outcome}}", "instant": true}]
+    },
+    {
+      "id": 18, "title": "JVM heap used", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 53, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (application,instance) (jvm_memory_used_bytes{job=~\"$application\",instance=~\"$instance\",area=\"heap\"})", "legendFormat": "{{application}} {{instance}}"}],
+      "fieldConfig": {"defaults": {"unit": "bytes"}, "overrides": []}
+    },
+    {
+      "id": 19, "title": "Process CPU", "type": "timeseries",
+      "gridPos": {"x": 8, "y": 53, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "process_cpu_usage{job=~\"$application\",instance=~\"$instance\"}", "legendFormat": "{{application}} {{instance}}"}],
+      "fieldConfig": {"defaults": {"unit": "percentunit"}, "overrides": []}
+    },
+    {
+      "id": 20, "title": "JVM live threads", "type": "timeseries",
+      "gridPos": {"x": 16, "y": 53, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "jvm_threads_live_threads{job=~\"$application\",instance=~\"$instance\"}", "legendFormat": "{{application}} {{instance}}"}]
+    },
+    {
+      "id": 21, "title": "GC pause time / sec", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 61, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "sum by (application,instance) (rate(jvm_gc_pause_seconds_sum{job=~\"$application\",instance=~\"$instance\"}[$__rate_interval]))", "legendFormat": "{{application}} {{instance}}"}],
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []}
+    },
+    {
+      "id": 22, "title": "Handler Hikari pool", "type": "timeseries",
+      "description": "Database client pool only. No data is expected when filtering to the collector.",
+      "gridPos": {"x": 8, "y": 61, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [
+        {"refId": "A", "expr": "hikaricp_connections_active{job=~\"$application\",instance=~\"$instance\"}", "legendFormat": "{{instance}} active"},
+        {"refId": "B", "expr": "hikaricp_connections_idle{job=~\"$application\",instance=~\"$instance\"}", "legendFormat": "{{instance}} idle"},
+        {"refId": "C", "expr": "hikaricp_connections_max{job=~\"$application\",instance=~\"$instance\"}", "legendFormat": "{{instance}} max"}
+      ]
+    },
+    {
+      "id": 23, "title": "Handler waiting for database connections", "type": "timeseries",
+      "gridPos": {"x": 16, "y": 61, "w": 8, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "targets": [{"refId": "A", "expr": "hikaricp_connections_pending{job=~\"$application\",instance=~\"$instance\"}", "legendFormat": "{{instance}} {{pool}}"}]
+    }
+  ]
+}
